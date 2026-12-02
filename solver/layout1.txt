@@ -1,0 +1,6 @@
+# capacity, then one shelf per line (bottom -> top). "-" = empty shelf
+capacity 4
+A B A B
+B A B A
+-
+-

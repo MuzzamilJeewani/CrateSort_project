@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CrateSort: warehouse shelf organizer</title>
+<style>
+:root {
+  --bg: #f4f6fa; --surface: #ffffff; --text: #1d2433; --muted: #5d6678; --border: #d5dae5;
+  --accent: #2b6cb0; --accent-text: #ffffff; --rack: #e9edf5; --rack-line: #cdd5e4;
+  --from: #d64545; --to: #2e9e5b; --disabled-bg: #e3e6ec; --disabled-text: #8a92a3;
+  box-sizing: border-box; padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12161f; --surface: #1b212e; --text: #e8ecf4; --muted: #a2abbd; --border: #333c4f;
+    --accent: #6aa9ff; --accent-text: #0e1420; --rack: #232b3b; --rack-line: #3a4559;
+    --from: #ff7b7b; --to: #5fd08c; --disabled-bg: #2a3142; --disabled-text: #737d92;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12161f; --surface: #1b212e; --text: #e8ecf4; --muted: #a2abbd; --border: #333c4f;
+  --accent: #6aa9ff; --accent-text: #0e1420; --rack: #232b3b; --rack-line: #3a4559;
+  --from: #ff7b7b; --to: #5fd08c; --disabled-bg: #2a3142; --disabled-text: #737d92;
+}
+html { scroll-padding-top: env(safe-area-inset-top, 0px); }
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); min-height: 100vh; display: flex; flex-direction: column;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; line-height: 1.45; }
+header { padding: 20px 24px 8px; }
+h1 { margin: 0; font-size: 1.9rem; letter-spacing: -0.02em; }
+h1 span { color: var(--accent); }
+.tagline { margin: 2px 0 0; color: var(--muted); font-size: 0.95rem; }
+main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; padding: 12px 24px 24px; align-items: start; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+.card h2 { margin: 0 0 10px; font-size: 1rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+aside { display: flex; flex-direction: column; gap: 16px; }
+.status { min-height: 1.5em; margin: 0 0 12px; color: var(--muted); font-size: 0.95rem; }
+.status.error { color: var(--from); }
+.status.ok { color: var(--to); }
+
+/* shelves */
+#shelves { display: grid; justify-content: center; gap: 22px 14px; padding: 8px 0 4px; --cell: 46px; }
+.shelf { display: flex; flex-direction: column; align-items: center; gap: 6px; cursor: default; }
+.rack { width: calc(var(--cell) + 18px); padding: 6px 7px; border: 3px solid var(--rack-line); border-radius: 8px; background: var(--rack);
+  display: flex; flex-direction: column-reverse; gap: 3px; transition: border-color 0.15s, box-shadow 0.15s; }
+.slot { width: var(--cell); height: var(--cell); border-radius: 6px; flex: none; }
+.slot.empty { border: 1.5px dashed var(--rack-line); }
+.crate { display: grid; place-items: center; font-weight: 700; font-size: calc(var(--cell) * 0.42); border-radius: 6px;
+  border: 1.5px solid rgba(0,0,0,0.25); user-select: none; }
+.crate.moved { outline: 3px solid var(--to); outline-offset: -3px; }
+.shelf-label { font-size: 0.78rem; color: var(--muted); }
+.shelf.from .rack { border-color: var(--from); box-shadow: 0 0 0 3px color-mix(in srgb, var(--from) 28%, transparent); }
+.shelf.to .rack { border-color: var(--to); box-shadow: 0 0 0 3px color-mix(in srgb, var(--to) 28%, transparent); }
+.shelf.drop-ok .rack { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
+.shelf.drop-full .rack { border-color: var(--from); }
+.waiting #shelves { opacity: 0.55; }
+
+/* run panel */
+#runpanel { margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
+#runpanel[hidden] { display: none; }
+.run-title { font-weight: 600; margin: 0 0 6px; }
+.bar { height: 6px; border-radius: 3px; background: var(--rack-line); overflow: hidden; margin: 6px 0 10px; }
+.bar > div { height: 100%; width: 0; background: var(--accent); transition: width 0.2s; }
+.run-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.stats { margin: 8px 0 0; color: var(--muted); font-size: 0.88rem; }
+
+/* inputs */
+.field { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; }
+.field label { font-size: 0.95rem; }
+.field input { width: 84px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; text-align: right; }
+.hint { margin: -4px 0 10px; color: var(--muted); font-size: 0.82rem; }
+button { font: inherit; cursor: pointer; }
+.btn { padding: 9px 14px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+.btn:hover:not(:disabled) { border-color: var(--accent); }
+.btn.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; width: 100%; }
+.btn:disabled { background: var(--disabled-bg); color: var(--disabled-text); border-color: var(--disabled-bg); cursor: not-allowed; }
+.btn.small { padding: 5px 10px; font-size: 0.85rem; }
+select { font: inherit; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* tray */
+#tray { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; min-height: 58px; }
+.tray-empty { color: var(--muted); font-size: 0.9rem; margin: 0 0 12px; }
+.tray-box { position: relative; width: 58px; height: 58px; border-radius: 9px; border: 2px solid rgba(0,0,0,0.25); display: grid; place-items: center;
+  font-weight: 700; font-size: 1.5rem; touch-action: none; user-select: none; padding: 0; }
+.tray-box .badge { position: absolute; top: 3px; right: 5px; font-size: 0.78rem; font-weight: 700; line-height: 1; padding: 2px 4px; border-radius: 8px; background: rgba(0,0,0,0.38); color: #fff; }
+.tray-box.selected { outline: 3px solid var(--accent); outline-offset: 2px; }
+.tray-box:disabled { background: var(--disabled-bg) !important; color: var(--disabled-text) !important; border-color: var(--disabled-bg); cursor: not-allowed; }
+.tray-box:disabled .badge { background: transparent; color: var(--disabled-text); }
+.tray-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.ghost { position: fixed; z-index: 50; pointer-events: none; width: 58px; height: 58px; border-radius: 9px; display: grid; place-items: center;
+  font-weight: 700; font-size: 1.5rem; opacity: 0.92; box-shadow: 0 6px 16px rgba(0,0,0,0.3); border: 2px solid rgba(0,0,0,0.25); }
+
+footer { display: flex; justify-content: flex-end; gap: 18px; padding: 12px 24px 18px; }
+footer a { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); text-decoration: none; font-size: 0.92rem; }
+footer a:hover { color: var(--accent); }
+footer svg { width: 18px; height: 18px; fill: currentColor; }
+
+@media (max-width: 820px) {
+  main { grid-template-columns: minmax(0, 1fr); padding: 12px 14px 20px; }
+  header { padding: 16px 14px 4px; }
+  footer { padding: 10px 14px 16px; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Crate<span>Sort</span></h1>
+  <p class="tagline">Organize crates on warehouse shelves with search</p>
+</header>
+
+<main>
+  <section class="card waiting" id="stage" aria-labelledby="stage-h">
+    <h2 id="stage-h">Shelves</h2>
+    <p class="status" id="status" role="status" aria-live="polite">Waiting for input. Enter your numbers on the right and press Create shelves.</p>
+    <div id="runpanel" hidden>
+      <p class="run-title" id="run-title"></p>
+      <div class="bar" aria-hidden="true"><div id="run-bar"></div></div>
+      <div class="run-controls" id="run-controls"></div>
+      <p class="stats" id="run-stats"></p>
+    </div>
+    <div id="shelves"></div>
+  </section>
+
+  <aside>
+    <section class="card" aria-labelledby="input-h">
+      <h2 id="input-h">Input</h2>
+      <div class="field"><label for="in-cats">Categories</label><input id="in-cats" type="number" min="2" max="20" value="5" inputmode="numeric"></div>
+      <div class="field"><label for="in-per">Boxes of each category</label><input id="in-per" type="number" min="1" max="10" value="4" inputmode="numeric"></div>
+      <div class="field"><label for="in-shelves">Shelves</label><input id="in-shelves" type="number" min="2" max="24" value="7" inputmode="numeric"></div>
+      <div class="field"><label for="in-cap">Boxes each shelf holds</label><input id="in-cap" type="number" min="1" max="10" value="4" inputmode="numeric"></div>
+      <p class="hint" id="input-hint">Tip: keep at least 2 more shelves than categories so the puzzle can be solved.</p>
+      <button class="btn primary" id="create">Create shelves</button>
+    </section>
+
+    <section class="card" aria-labelledby="boxes-h">
+      <h2 id="boxes-h">Boxes</h2>
+      <p class="tray-empty" id="tray-empty">No boxes yet. Create shelves first.</p>
+      <div id="tray" role="group" aria-label="Boxes by category"></div>
+      <p class="hint" id="tray-hint" hidden>Drag a box onto a shelf, or tap a box and then tap a shelf. Each drag places one box.</p>
+      <div class="tray-tools" id="tray-tools" hidden>
+        <button class="btn small" id="undo">Undo</button>
+        <button class="btn small" id="clear">Clear shelves</button>
+        <button class="btn small" id="random" title="Optional shortcut for big layouts">Fill randomly</button>
+      </div>
+      <button class="btn primary" id="start" disabled>Start optimizing</button>
+    </section>
+  </aside>
+</main>
+
+<footer>
+  <a href="https://www.linkedin.com/in/muzzamil-jeewani-623706335/" target="_blank" rel="noopener noreferrer" aria-label="LinkedIn profile">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.45 20.45h-3.56v-5.57c0-1.33-.03-3.04-1.85-3.04-1.85 0-2.13 1.45-2.13 2.94v5.67H9.35V9h3.41v1.56h.05c.48-.9 1.64-1.85 3.37-1.85 3.6 0 4.27 2.37 4.27 5.46v6.28zM5.34 7.43a2.06 2.06 0 1 1 0-4.12 2.06 2.06 0 0 1 0 4.12zM7.12 20.45H3.56V9h3.56v11.45z"/></svg>LinkedIn</a>
+  <a href="https://github.com/MuzzamilJeewani" target="_blank" rel="noopener noreferrer" aria-label="GitHub profile">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.1.79-.25.79-.56v-2c-3.2.7-3.87-1.37-3.87-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.09 0 4.42-2.7 5.4-5.27 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg>GitHub</a>
+</footer>
+
+<script>
+/* ---------- Solver: water-sort rules + A* / weighted A* / greedy (port of warehouse.py) ---------- */
+function neighbors(state, cap) {
+  const res = [];
+  for (let i = 0; i < state.length; i++) {
+    const src = state[i];
+    if (!src.length) continue;
+    const top = src[src.length - 1];
+    let uniform = true;
+    for (let k = 1; k < src.length; k++) if (src[k] !== src[0]) { uniform = false; break; }
+    let block = 0;
+    for (let k = src.length - 1; k >= 0 && src[k] === top; k--) block++;
+    for (let j = 0; j < state.length; j++) {
+      if (i === j) continue;
+      const dst = state[j];
+      if (dst.length >= cap) continue;
+      if (dst.length && dst[dst.length - 1] !== top) continue;
+      if (!dst.length && uniform) continue;
+      const n = Math.min(block, cap - dst.length);
+      const ns = state.slice();
+      ns[i] = src.slice(0, src.length - n);
+      ns[j] = dst.concat(src.slice(src.length - n));
+      res.push({ a: [i, j, n], s: ns });
+    }
+  }
+  return res;
+}
+function isGoal(state) {
+  const seen = new Set();
+  for (const sh of state) {
+    if (!sh.length) continue;
+    for (let k = 1; k < sh.length; k++) if (sh[k] !== sh[0]) return false;
+    if (seen.has(sh[0])) return false;
+    seen.add(sh[0]);
+  }
+  return true;
+}
+function stateKey(state) { return state.map(s => s.join(',')).sort().join('|'); }
+function boundaries(state) {
+  let b = 0;
+  for (const sh of state) for (let k = 1; k < sh.length; k++) if (sh[k] !== sh[k - 1]) b++;
+  return b;
+}
+function guide(state, types) {
+  let used = 0;
+  for (const sh of state) if (sh.length) used++;
+  return boundaries(state) + used - types;
+}
+class Heap {
+  constructor() { this.a = []; }
+  get size() { return this.a.length; }
+  push(item) {
+    const a = this.a; a.push(item);
+    let i = a.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (a[p].f <= a[i].f) break;
+      [a[p], a[i]] = [a[i], a[p]]; i = p;
+    }
+  }
+  pop() {
+    const a = this.a, top = a[0], last = a.pop();
+    if (a.length) {
+      a[0] = last;
+      let i = 0;
+      for (;;) {
+        let l = 2 * i + 1, r = l + 1, m = i;
+        if (l < a.length && a[l].f < a[m].f) m = l;
+        if (r < a.length && a[r].f < a[m].f) m = r;
+        if (m === i) break;
+        [a[m], a[i]] = [a[i], a[m]]; i = m;
+      }
+    }
+    return top;
+  }
+}
+const tick = () => new Promise(r => setTimeout(r, 0));
+
+/* mode: 'astar' (optimal) | 'wastar' (weight 3) | 'greedy'. Returns {ok, plan, explored} or {ok:false, reason}. */
+async function search(start, cap, types, mode, limit, ms, isCancelled, onProgress) {
+  const weight = 3, t0 = performance.now();
+  const heap = new Heap();
+  const fOf = (g, s) => mode === 'astar' ? g + boundaries(s)
+    : mode === 'wastar' ? g + weight * guide(s, types) : guide(s, types) + g * 0.001;
+  const best = new Map();
+  best.set(stateKey(start), 0);
+  heap.push({ f: fOf(0, start), s: start, g: 0, parent: null, a: null });
+  const closed = new Set();
+  let explored = 0, lastYield = performance.now();
+  while (heap.size) {
+    const node = heap.pop();
+    const k = stateKey(node.s);
+    if (closed.has(k)) continue;
+    closed.add(k); explored++;
+    if (isGoal(node.s)) {
+      const plan = [];
+      for (let n = node; n.parent; n = n.parent) plan.push({ from: n.a[0], to: n.a[1], n: n.a[2], state: n.s });
+      plan.reverse();
+      return { ok: true, plan, explored };
+    }
+    if (explored > limit || performance.now() - t0 > ms) return { ok: false, reason: 'limit', explored };
+    for (const nb of neighbors(node.s, cap)) {
+      const k2 = stateKey(nb.s);
+      if (closed.has(k2)) continue;
+      const g = node.g + 1;
+      if (best.has(k2) && best.get(k2) <= g) continue;
+      best.set(k2, g);
+      heap.push({ f: fOf(g, nb.s), s: nb.s, g, parent: node, a: nb.a });
+    }
+    if (performance.now() - lastYield > 30) {
+      if (onProgress) onProgress(mode, explored);
+      await tick(); lastYield = performance.now();
+      if (isCancelled()) return { ok: false, reason: 'cancelled', explored };
+    }
+  }
+  return { ok: false, reason: 'exhausted', explored };
+}
+
+/* Try exact A* first, then weighted A*, then greedy. */
+async function findPlan(start, cap, types, isCancelled, onProgress) {
+  const t0 = performance.now();
+  if (isGoal(start)) return { ok: true, plan: [], method: 'already sorted', explored: 0, seconds: 0 };
+  const stages = [
+    ['astar', 60000, 2500, 'A* (optimal number of moves)'],
+    ['wastar', 300000, 7000, 'Weighted A* (fast, near-optimal)'],
+    ['greedy', 600000, 9000, 'Greedy search (fastest, not guaranteed shortest)'],
+  ];
+  let explored = 0;
+  for (const [mode, limit, ms, label] of stages) {
+    const r = await search(start, cap, types, mode, limit, ms, isCancelled, onProgress);
+    explored += r.explored || 0;
+    if (r.ok) return { ok: true, plan: r.plan, method: label, explored, seconds: (performance.now() - t0) / 1000 };
+    if (r.reason === 'cancelled') return { ok: false, reason: 'cancelled' };
+    if (r.reason === 'exhausted') return { ok: false, reason: 'unsolvable', explored };
+  }
+  return { ok: false, reason: 'limit', explored };
+}
+
+
+/* ---------- App ---------- */
+const $ = id => document.getElementById(id);
+const PALETTE = [['#d9534f','#fff'],['#3b82c4','#fff'],['#2e9e5b','#fff'],['#f2c230','#1d2433'],['#8e5bb5','#fff'],['#e8832a','#1d2433'],
+  ['#1aa89a','#fff'],['#e66fb4','#1d2433'],['#7b8794','#fff'],['#33475b','#fff'],['#8a6a55','#fff'],['#14a3c7','#1d2433']];
+const colorOf = i => i < PALETTE.length ? PALETTE[i] : ['hsl(' + Math.round((i * 137.5) % 360) + ' 60% 68%)', '#1d2433'];
+const letterOf = i => String.fromCharCode(65 + i);
+
+const S = { phase: 'setup', cats: [], shelves: [], cap: 4, selected: null, history: [], plan: null, start: null, frame: 0,
+  playing: false, speed: 800, timer: null, token: 0, ready: false, result: null };
+
+/* ----- rendering ----- */
+function layoutFor(n) { const rows = Math.min(3, Math.max(1, Math.ceil(n / 4))); return { rows, cols: Math.ceil(n / rows) }; }
+function renderShelves(shelves, cap, hl) {
+  const box = $('shelves');
+  const { cols } = layoutFor(shelves.length);
+  box.style.gridTemplateColumns = 'repeat(' + cols + ', max-content)';
+  box.style.setProperty('--cell', shelves.length <= 8 ? '46px' : shelves.length <= 12 ? '40px' : '34px');
+  box.innerHTML = '';
+  shelves.forEach((sh, i) => {
+    const el = document.createElement('div');
+    el.className = 'shelf'; el.dataset.i = i;
+    if (hl && hl.from === i) el.classList.add('from');
+    if (hl && hl.to === i) el.classList.add('to');
+    const rack = document.createElement('div'); rack.className = 'rack';
+    rack.setAttribute('role', 'img');
+    rack.setAttribute('aria-label', 'Shelf ' + (i + 1) + ': ' + (sh.length ? sh.map(letterOf).join(', ') + ' (bottom to top)' : 'empty'));
+    for (let k = 0; k < cap; k++) {
+      const slot = document.createElement('div');
+      if (k < sh.length) {
+        const [bg, fg] = colorOf(sh[k]);
+        slot.className = 'slot crate'; slot.style.background = bg; slot.style.color = fg; slot.textContent = letterOf(sh[k]);
+        if (hl && hl.to === i && k >= sh.length - hl.n) slot.classList.add('moved');
+      } else slot.className = 'slot empty';
+      rack.appendChild(slot);
+    }
+    const lab = document.createElement('div'); lab.className = 'shelf-label'; lab.textContent = 'Shelf ' + (i + 1);
+    el.append(rack, lab); box.appendChild(el);
+  });
+}
+function renderTray() {
+  const tray = $('tray'); tray.innerHTML = '';
+  const has = S.cats.length > 0;
+  $('tray-empty').hidden = has; $('tray-hint').hidden = !has; $('tray-tools').hidden = !has;
+  S.cats.forEach(c => {
+    const b = document.createElement('button');
+    const [bg, fg] = colorOf(c.id);
+    b.className = 'tray-box' + (S.selected === c.id ? ' selected' : '');
+    b.dataset.id = c.id; b.style.background = bg; b.style.color = fg;
+    b.disabled = c.remaining === 0 || S.phase !== 'setup';
+    b.setAttribute('aria-label', 'Category ' + letterOf(c.id) + ', ' + c.remaining + ' boxes remaining');
+    b.innerHTML = letterOf(c.id) + '<span class="badge">' + c.remaining + '</span>';
+    tray.appendChild(b);
+  });
+  const left = S.cats.reduce((a, c) => a + c.remaining, 0);
+  S.ready = has && left === 0;
+  const start = $('start');
+  start.disabled = !(S.ready && S.phase === 'setup');
+  start.textContent = S.phase === 'solving' ? 'Optimizing…' : 'Start optimizing';
+  const inSetup = S.phase === 'setup';
+  $('undo').disabled = !inSetup || S.history.length === 0;
+  $('clear').disabled = !inSetup || S.history.length === 0;
+  $('random').disabled = !inSetup || left === 0;
+}
+function setStatus(msg, kind) { const s = $('status'); s.textContent = msg; s.className = 'status' + (kind ? ' ' + kind : ''); }
+
+/* ----- input ----- */
+function readInput() {
+  const v = id => Number($(id).value);
+  const cats = v('in-cats'), per = v('in-per'), shelves = v('in-shelves'), cap = v('in-cap');
+  if (![cats, per, shelves, cap].every(Number.isInteger)) return { error: 'Please enter whole numbers in every field.' };
+  if (cats < 2 || cats > 20) return { error: 'Categories must be between 2 and 20.' };
+  if (per < 1 || per > 10) return { error: 'Boxes of each category must be between 1 and 10.' };
+  if (cap < 1 || cap > 10) return { error: 'Shelf capacity must be between 1 and 10.' };
+  if (cap < per) return { error: 'Each shelf must hold at least ' + per + ' boxes so a whole category fits on one shelf.' };
+  if (shelves < cats) return { error: 'You need at least one shelf per category (' + cats + ').' };
+  if (shelves > 24) return { error: 'Shelves must be 24 or fewer.' };
+  if (cats * per > shelves * cap) return { error: 'The boxes do not fit: ' + (cats * per) + ' boxes but only ' + (shelves * cap) + ' places.' };
+  return { cats, per, shelves, cap };
+}
+function createShelves() {
+  stopAll();
+  const r = readInput();
+  if (r.error) { setStatus(r.error, 'error'); return; }
+  S.cats = Array.from({ length: r.cats }, (_, i) => ({ id: i, remaining: r.per, total: r.per }));
+  S.shelves = Array.from({ length: r.shelves }, () => []);
+  S.cap = r.cap; S.phase = 'setup'; S.selected = null; S.history = []; S.plan = null;
+  $('stage').classList.remove('waiting'); $('runpanel').hidden = true;
+  renderShelves(S.shelves, S.cap); renderTray();
+  const spare = r.shelves - r.cats;
+  $('input-hint').textContent = spare < 2
+    ? 'Only ' + spare + ' spare shelf' + (spare === 1 ? '' : 'es') + ': this may not be solvable. Two or more spare shelves are safer.'
+    : 'Tip: keep at least 2 more shelves than categories so the puzzle can be solved.';
+  setStatus(r.cats * r.per + ' boxes ready. Drag each box onto a shelf.');
+}
+
+/* ----- placing boxes ----- */
+function place(id, shelf) {
+  if (S.phase !== 'setup') return false;
+  const c = S.cats[id];
+  if (!c || c.remaining === 0 || S.shelves[shelf].length >= S.cap) return false;
+  S.shelves[shelf].push(id); c.remaining--; S.history.push({ id, shelf });
+  if (c.remaining === 0 && S.selected === id) S.selected = null;
+  afterChange(); return true;
+}
+function afterChange() {
+  renderShelves(S.shelves, S.cap); renderTray();
+  const left = S.cats.reduce((a, c) => a + c.remaining, 0);
+  setStatus(left === 0 ? 'All boxes are placed. Press Start optimizing.' : left + ' box' + (left === 1 ? '' : 'es') + ' left to place.', left === 0 ? 'ok' : '');
+}
+function flashFull(shelf) {
+  const el = document.querySelector('.shelf[data-i="' + shelf + '"]');
+  if (el) { el.classList.add('drop-full'); setTimeout(() => el.classList.remove('drop-full'), 400); }
+  setStatus('That shelf is full. Pick another shelf.', 'error');
+}
+let drag = null;
+function shelfAt(x, y) { const e = document.elementFromPoint(x, y); const s = e && e.closest('.shelf'); return s ? Number(s.dataset.i) : null; }
+function clearDropMarks() { document.querySelectorAll('.shelf.drop-ok').forEach(e => e.classList.remove('drop-ok')); }
+const tray = $('tray');
+tray.addEventListener('pointerdown', e => {
+  const b = e.target.closest('.tray-box');
+  if (!b || b.disabled || S.phase !== 'setup') return;
+  drag = { id: Number(b.dataset.id), x: e.clientX, y: e.clientY, moved: false, ghost: null, pid: e.pointerId };
+  try { b.setPointerCapture(e.pointerId); } catch (_) {}
+});
+tray.addEventListener('pointermove', e => {
+  if (!drag || e.pointerId !== drag.pid) return;
+  if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 6) {
+    drag.moved = true;
+    const g = document.createElement('div'); g.className = 'ghost';
+    const [bg, fg] = colorOf(drag.id); g.style.background = bg; g.style.color = fg; g.textContent = letterOf(drag.id);
+    document.body.appendChild(g); drag.ghost = g;
+  }
+  if (drag.moved) {
+    drag.ghost.style.left = (e.clientX - 29) + 'px'; drag.ghost.style.top = (e.clientY - 29) + 'px';
+    clearDropMarks();
+    const i = shelfAt(e.clientX, e.clientY);
+    if (i !== null) document.querySelector('.shelf[data-i="' + i + '"]').classList.add(S.shelves[i].length < S.cap ? 'drop-ok' : 'drop-full');
+  }
+});
+function endDrag(e, cancelled) {
+  if (!drag || e.pointerId !== drag.pid) return;
+  const d = drag; drag = null; clearDropMarks();
+  document.querySelectorAll('.shelf.drop-full').forEach(x => x.classList.remove('drop-full'));
+  if (d.ghost) d.ghost.remove();
+  if (cancelled) return;
+  if (d.moved) {
+    const i = shelfAt(e.clientX, e.clientY);
+    if (i !== null && !place(d.id, i)) flashFull(i);
+  } else { S.selected = S.selected === d.id ? null : d.id; renderTray();
+    if (S.selected !== null) setStatus('Box ' + letterOf(d.id) + ' selected. Tap a shelf to place it.'); }
+}
+tray.addEventListener('pointerup', e => endDrag(e, false));
+tray.addEventListener('pointercancel', e => endDrag(e, true));
+$('shelves').addEventListener('click', e => {
+  const s = e.target.closest('.shelf');
+  if (!s || S.selected === null || S.phase !== 'setup') return;
+  const i = Number(s.dataset.i);
+  if (!place(S.selected, i)) flashFull(i);
+});
+$('undo').addEventListener('click', () => {
+  const h = S.history.pop(); if (!h) return;
+  S.shelves[h.shelf].pop(); S.cats[h.id].remaining++; afterChange();
+});
+$('clear').addEventListener('click', () => {
+  S.shelves.forEach(s => s.length = 0); S.cats.forEach(c => c.remaining = c.total); S.history = []; S.selected = null; afterChange();
+});
+$('random').addEventListener('click', () => {
+  const pool = [];
+  S.cats.forEach(c => { for (let k = 0; k < c.remaining; k++) pool.push(c.id); });
+  for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+  for (const id of pool) {
+    const open = S.shelves.map((s, i) => i).filter(i => S.shelves[i].length < S.cap);
+    if (!open.length) break;
+    const i = open[Math.floor(Math.random() * open.length)];
+    S.shelves[i].push(id); S.cats[id].remaining--; S.history.push({ id, shelf: i });
+  }
+  S.selected = null; afterChange();
+});
+
+/* ----- optimizing and playback ----- */
+function stopAll() { S.token++; clearTimeout(S.timer); S.playing = false; }
+async function startOptimizing() {
+  if (!S.ready || S.phase !== 'setup') return;
+  const token = ++S.token;
+  S.phase = 'solving'; S.start = S.shelves.map(s => s.slice());
+  renderTray();
+  $('runpanel').hidden = false; $('run-bar').style.width = '0%'; $('run-controls').innerHTML = ''; $('run-stats').textContent = '';
+  $('run-title').textContent = 'Searching for the best sequence of moves…';
+  setStatus('Optimizing. This can take a few seconds for large layouts.');
+  const res = await findPlan(S.start, S.cap, S.cats.length, () => token !== S.token,
+    (mode, n) => { if (token === S.token) $('run-stats').textContent = n.toLocaleString('en-US') + ' arrangements checked…'; });
+  if (token !== S.token) return;
+  if (!res.ok) {
+    S.phase = 'setup'; $('runpanel').hidden = true; renderTray();
+    setStatus(res.reason === 'unsolvable'
+      ? 'These shelves cannot be sorted: there is not enough free space to move boxes around. Add shelves or free some space, then try again.'
+      : 'No solution found in time. Try more spare shelves or fewer categories.', 'error');
+    return;
+  }
+  S.result = res; S.plan = res.plan; S.frame = 0;
+  if (!res.plan.length) { finish(res); return; }
+  S.phase = 'playing'; S.playing = true;
+  $('run-stats').textContent = 'Method: ' + res.method + ' · ' + res.explored.toLocaleString('en-US') + ' arrangements checked · ' + res.seconds.toFixed(2) + ' s';
+  setStatus('Plan found: ' + res.plan.length + ' moves. Watch the shelves get sorted.');
+  buildControls(); renderTray(); show(0); schedule();
+}
+function buildControls() {
+  const c = $('run-controls'); c.innerHTML = '';
+  const pp = document.createElement('button'); pp.className = 'btn small'; pp.id = 'pp'; pp.textContent = 'Pause';
+  pp.onclick = () => { S.playing = !S.playing; pp.textContent = S.playing ? 'Pause' : 'Play'; if (S.playing) schedule(); else clearTimeout(S.timer); };
+  const rs = document.createElement('button'); rs.className = 'btn small'; rs.textContent = 'Replay';
+  rs.onclick = () => { clearTimeout(S.timer); S.phase = 'playing'; S.frame = 0; S.playing = true; $('pp').textContent = 'Pause'; show(0); schedule(); };
+  const sel = document.createElement('select'); sel.setAttribute('aria-label', 'Playback speed');
+  [['Slow', 1300], ['Normal', 800], ['Fast', 300]].forEach(([n, ms]) => { const o = document.createElement('option'); o.value = ms; o.textContent = n; if (ms === S.speed) o.selected = true; sel.appendChild(o); });
+  sel.onchange = () => { S.speed = Number(sel.value); };
+  const so = document.createElement('button'); so.className = 'btn small'; so.textContent = 'Start over'; so.onclick = startOver;
+  c.append(pp, rs, sel, so);
+}
+function show(k) {
+  S.frame = k; const total = S.plan.length;
+  $('run-bar').style.width = Math.round(k / total * 100) + '%';
+  if (k === 0) {
+    renderShelves(S.start, S.cap); $('run-title').textContent = 'Start: ' + total + ' moves planned';
+    return;
+  }
+  const st = S.plan[k - 1];
+  renderShelves(st.state, S.cap, { from: st.from, to: st.to, n: st.n });
+  $('run-title').textContent = 'Step ' + k + ' of ' + total + ': moved ' + st.n + ' box' + (st.n === 1 ? '' : 'es') + ' from shelf ' + (st.from + 1) + ' to shelf ' + (st.to + 1);
+}
+function schedule() {
+  clearTimeout(S.timer);
+  S.timer = setTimeout(() => {
+    if (!S.playing || S.phase !== 'playing') return;
+    if (S.frame < S.plan.length) { show(S.frame + 1); schedule(); } else finish(S.result);
+  }, S.speed);
+}
+function finish(res) {
+  S.phase = 'done'; S.playing = false; clearTimeout(S.timer);
+  $('runpanel').hidden = false; $('run-bar').style.width = '100%';
+  const final = S.plan && S.plan.length ? S.plan[S.plan.length - 1].state : S.start;
+  renderShelves(final, S.cap);
+  $('run-title').textContent = res.plan.length ? 'Sorted in ' + res.plan.length + ' moves' : 'Already sorted: no moves needed';
+  $('run-stats').textContent = 'Method: ' + res.method + (res.explored ? ' · ' + res.explored.toLocaleString('en-US') + ' arrangements checked · ' + res.seconds.toFixed(2) + ' s' : '');
+  if (res.plan.length) buildControls();
+  else { const c = $('run-controls'); c.innerHTML = ''; const so = document.createElement('button'); so.className = 'btn small'; so.textContent = 'Start over'; so.onclick = startOver; c.appendChild(so); }
+  setStatus('Done. All categories are on their own shelf.', 'ok');
+  renderTray();
+}
+function startOver() {
+  stopAll();
+  S.shelves = Array.from({ length: S.shelves.length }, () => []); S.cats.forEach(c => c.remaining = c.total);
+  S.phase = 'setup'; S.history = []; S.selected = null; S.plan = null;
+  $('runpanel').hidden = true; renderShelves(S.shelves, S.cap); renderTray();
+  setStatus('Shelves cleared. Drag the boxes onto the shelves again.');
+}
+
+$('create').addEventListener('click', createShelves);
+$('start').addEventListener('click', startOptimizing);
+document.querySelectorAll('.field input').forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') createShelves(); }));
+
+/* initial: empty shelves waiting for input */
+S.shelves = Array.from({ length: 6 }, () => []); renderShelves(S.shelves, 4); renderTray();
+</script>
+</body>
+</html>

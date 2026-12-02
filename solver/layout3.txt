@@ -1,0 +1,20 @@
+# 15 types, capacity 4, 2 empty shelves, 3 shelves per row
+capacity 4
+columns 3
+G O F C
+A B E K
+L F O G
+E C A C
+H J D I
+N N K L
+I F D M
+O I J I
+K F L D
+E M A J
+G L A O
+B D G K
+H H N H
+B E B M
+M N J C
+-
+-

@@ -1,0 +1,9 @@
+# 4 types, capacity 4, 2 empty shelves, floor plan 3 shelves per row
+capacity 4
+columns 3
+A B C D
+B C D A
+C D A B
+D A B C
+-
+-
